@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Real or AI-generated? CIFAKE image check</title>
+<style>
+  :root {
+    --bg: #eef1f4; --surface: #ffffff; --ink: #14202b; --muted: #5b6b78; --line: #d3dae0;
+    --real: #0f766e; --fake: #b4442c; --accent: #1d4e89;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #10171d; --surface: #18222b; --ink: #e8eef3; --muted: #93a3b0; --line: #2b3945;
+            --real: #3fb8aa; --fake: #ef8a6f; --accent: #7fb0e8; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font: 600 2rem/1.2 Georgia, "Iowan Old Style", serif; margin: 0 0 6px; }
+  .lede { color: var(--muted); margin: 0 0 28px; max-width: 60ch; }
+
+  .drop { display: block; border: 2px dashed var(--line); border-radius: 10px; background: var(--surface);
+          padding: 36px 20px; text-align: center; cursor: pointer; transition: border-color .15s; }
+  .drop:hover, .drop.over, .drop:focus-within { border-color: var(--accent); }
+  .drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .drop strong { display: block; font-size: 1.05rem; }
+  .drop span { color: var(--muted); font-size: .92rem; }
+  button { margin-top: 16px; font: inherit; font-weight: 600; padding: 10px 22px; border-radius: 8px;
+           border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button:focus-visible, .drop:focus-within { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+  #error { display: none; margin-top: 16px; padding: 12px 14px; border-left: 4px solid var(--fake);
+           background: var(--surface); border-radius: 4px; }
+
+  #result { display: none; margin-top: 28px; background: var(--surface); border: 1px solid var(--line);
+            border-radius: 10px; padding: 24px; }
+  .views { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-end; margin-bottom: 22px; }
+  .views figure { margin: 0; }
+  .views img { display: block; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); }
+  #orig { max-width: 260px; max-height: 260px; width: auto; height: auto; }
+  #seen { width: 128px; height: 128px; image-rendering: pixelated; }
+  figcaption { color: var(--muted); font-size: .85rem; margin-top: 6px; max-width: 260px; }
+
+  .verdict { font: 600 2.2rem/1.1 Georgia, serif; margin: 0; }
+  .verdict.REAL { color: var(--real); } .verdict.FAKE { color: var(--fake); }
+  .sub { color: var(--muted); margin: 4px 0 18px; font-variant-numeric: tabular-nums; }
+  .bar { display: grid; grid-template-columns: 56px 1fr 64px; gap: 10px; align-items: center;
+         margin: 6px 0; font-variant-numeric: tabular-nums; }
+  .track { height: 12px; background: var(--bg); border-radius: 6px; overflow: hidden; }
+  .fill { height: 100%; width: 0; transition: width .5s ease; }
+  .fill.real { background: var(--real); } .fill.fake { background: var(--fake); }
+  .honest { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted);
+            font-size: .93rem; max-width: 68ch; }
+  .honest b { color: var(--ink); }
+  @media (prefers-reduced-motion: reduce) { .fill { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Real or AI-generated?</h1>
+  <p class="lede">Upload an image and a classical machine-learning model (HOG edge features, colour
+     histograms and a linear SVM) estimates whether it looks like a real photo or an AI-generated one.</p>
+
+  <form id="form">
+    <label class="drop" id="drop">
+      <input type="file" id="file" name="image" accept=".jpg,.jpeg,.png,.bmp,.webp,image/*">
+      <strong id="dropText">Choose an image or drop it here</strong>
+      <span>JPG, PNG, BMP or WebP, up to 5 MB</span>
+    </label>
+    <button type="submit" id="go" disabled>Analyse image</button>
+  </form>
+
+  <div id="error" role="alert"></div>
+
+  <section id="result" aria-live="polite">
+    <div class="views">
+      <figure><img id="orig" alt="Your uploaded image"><figcaption>Your image</figcaption></figure>
+      <figure><img id="seen" alt="The image shrunk to 32 by 32 pixels">
+        <figcaption>What the model sees: the image shrunk to 32×32 pixels</figcaption></figure>
+    </div>
+
+    <p class="verdict" id="verdict"></p>
+    <p class="sub" id="sub"></p>
+
+    <div class="bar"><span>Real</span><div class="track"><div class="fill real" id="barReal"></div></div><span id="pReal"></span></div>
+    <div class="bar"><span>Fake</span><div class="track"><div class="fill fake" id="barFake"></div></div><span id="pFake"></span></div>
+
+    <p class="honest"><b>What this system is for.</b> It is a coursework demonstration trained only on the
+      CIFAKE dataset (small 32×32 images: real photos versus Stable Diffusion images). Its accuracy on that
+      test set was <span id="acc">{{ "%.1f"|format(test_accuracy * 100) if test_accuracy else "n/a" }}</span>%.
+      It is not a reliable detector for other generators, edited photos or full-size images, and its
+      confidence is an estimate, not proof. Do not use it to judge whether a real image is authentic.</p>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const fileInput = $("file"), go = $("go"), errBox = $("error"), result = $("result"), drop = $("drop");
+
+function showError(msg) { errBox.textContent = msg; errBox.style.display = "block"; result.style.display = "none"; }
+function clearError() { errBox.style.display = "none"; }
+const pct = p => (p * 100).toFixed(1) + "%";
+
+fileInput.addEventListener("change", () => {
+  const f = fileInput.files[0];
+  $("dropText").textContent = f ? f.name : "Choose an image or drop it here";
+  go.disabled = !f; clearError();
+});
+["dragenter", "dragover"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", ev => {
+  if (ev.dataTransfer.files.length) { fileInput.files = ev.dataTransfer.files; fileInput.dispatchEvent(new Event("change")); }
+});
+
+$("form").addEventListener("submit", async ev => {
+  ev.preventDefault(); clearError();
+  const f = fileInput.files[0];
+  go.disabled = true; go.textContent = "Analysing…";
+  try {
+    const fd = new FormData(); fd.append("image", f);
+    const res = await fetch("/predict", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) { showError(data.error || "The request failed."); return; }
+
+    $("orig").src = URL.createObjectURL(f);
+    $("seen").src = data.model_view;
+    const v = $("verdict");
+    v.textContent = data.label === "FAKE" ? "Likely AI-generated" : "Likely real";
+    v.className = "verdict " + data.label;
+    $("sub").textContent = `Prediction: ${data.label} · Confidence: ${pct(data.confidence)} · ${data.elapsed_ms} ms`;
+    $("pReal").textContent = pct(data.prob_real); $("pFake").textContent = pct(data.prob_fake);
+    result.style.display = "block";
+    requestAnimationFrame(() => {
+      $("barReal").style.width = pct(data.prob_real); $("barFake").style.width = pct(data.prob_fake);
+    });
+  } catch (e) {
+    showError("Could not reach the server. Check that it is still running.");
+  } finally {
+    go.textContent = "Analyse image"; go.disabled = !fileInput.files[0];
+  }
+});
+</script>
+</body>
+</html>
